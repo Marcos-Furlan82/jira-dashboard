@@ -1,0 +1,84 @@
+name: Status Report Quinzenal (Dias 01 e 15 às 08h BRT)
+
+on:
+  schedule:
+    # 11:00 UTC = 08:00 Horário de Brasília (UTC-3), todo dia 01 e dia 15
+    - cron: "0 11 1,15 * *"
+  workflow_dispatch:
+    inputs:
+      fonte:
+        description: "Fonte dos dados (auto = 1º Jira+ClickUp, demais só ClickUp)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - ambos
+          - clickup
+      dias:
+        description: "Período em dias para análise"
+        required: false
+        default: "15"
+        type: string
+      marcar_oficial:
+        description: "Atualizar histórico oficial (desativa Jira a partir do 2º relatório)"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  gerar-relatorio:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependências do relatório
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests openpyxl
+
+      - name: Gerar Status Report Quinzenal
+        env:
+          JIRA_URL: ${{ secrets.JIRA_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_TOKEN: ${{ secrets.JIRA_TOKEN }}
+          CLICKUP_TOKEN: ${{ secrets.CLICKUP_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          FONTE="${{ inputs.fonte || 'auto' }}"
+          DIAS="${{ inputs.dias || '15' }}"
+          OFICIAL_FLAG="--oficial"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.marcar_oficial }}" = "false" ]; then
+            OFICIAL_FLAG=""
+          fi
+          python -u gerar_relatorio_quinzenal.py --fonte "$FONTE" --dias "$DIAS" $OFICIAL_FLAG
+
+      - name: Publicar planilha como Artifact do GitHub Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: status-report-quinzenal-${{ github.run_number }}
+          path: Relatórios/*.xlsx
+          retention-days: 90
+
+      - name: Salvar relatório na pasta Relatórios/ do repositório
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "Relatórios/" relatorio_quinzenal_config.json
+          if ! git diff --staged --quiet; then
+            DATA_BRT=$(TZ="America/Sao_Paulo" date +"%Y-%m-%d")
+            git commit -m "chore: status report quinzenal (${DATA_BRT})"
+            git push
+          else
+            echo "Nenhuma alteração para commitar."
+          fi
